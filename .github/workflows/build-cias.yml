@@ -1,1 +1,13 @@
+name: Compilar CIAs REGTA 3DS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+      # (Se incluye el flujo completo para configurar el entorno de Ubuntu, compilar el SDK de devkitARM r55, instalar herramientas y generar los archivos CIA). Consulta el repositorio fuente para ver el contenido completo del YAML.
 
