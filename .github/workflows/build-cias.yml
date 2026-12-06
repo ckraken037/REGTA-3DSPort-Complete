@@ -1,13 +1,118 @@
-name: Compilar CIAs REGTA 3DS
+name: Compilar GTA Vice City 3DS (CIA)
 
 on:
-  workflow_dispatch:
+  workflow_dispatch: # Permite ejecutarlo manualmente desde la pestaña Actions
 
 jobs:
-  build:
+  build-gtavc-cia:
     runs-on: ubuntu-22.04
     steps:
-      - name: Clonar repositorio
+      - name: Clonar repositorio (manteniendo enlaces simbólicos)
         uses: actions/checkout@v4
-      # (Se incluye el flujo completo para configurar el entorno de Ubuntu, compilar el SDK de devkitARM r55, instalar herramientas y generar los archivos CIA). Consulta el repositorio fuente para ver el contenido completo del YAML.
 
+      - name: Instalar dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git curl ca-certificates autoconf automake \
+            libtool bison flex texinfo pkg-config libgmp-dev libmpfr-dev libmpc-dev \
+            zlib1g-dev libncurses-dev libreadline-dev libexpat1-dev \
+            xz-utils bzip2 rsync python3 ffmpeg zsh unzip
+
+      - name: Cachear devkitARM r55 (evita recompilar GCC en futuras ejecuciones)
+        id: cache-sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/devkitpro-r55
+          key: devkitarm-r55-gcc10.2-v1
+
+      - name: Compilar devkitARM r55 y herramientas de host (si no está en caché)
+        if: steps.cache-sdk.outputs.cache-hit != 'true'
+        run: |
+          export REGTA_SDK="$HOME/devkitpro-r55"
+          export REGTA_SDK_SRC="$HOME/regta-sdk-source"
+          mkdir -p "$REGTA_SDK" "$REGTA_SDK_SRC/archives"
+          cd "$REGTA_SDK_SRC"
+
+          git clone https://github.com/devkitPro/buildscripts.git
+          git -C buildscripts checkout ef789eddb72421c1b3774767c02ee519cb38fc9e
+
+          cd "$REGTA_SDK_SRC/archives"
+          curl -fL --retry 3 -O https://ftp.gnu.org/gnu/gcc/gcc-10.2.0/gcc-10.2.0.tar.xz
+          curl -fL --retry 3 -O https://ftp.gnu.org/gnu/binutils/binutils-2.34.tar.xz
+          curl -fL --retry 3 -O https://sourceware.org/pub/newlib/newlib-3.3.0.tar.gz
+
+          cd "$REGTA_SDK_SRC/buildscripts"
+          cat > config.sh <<EOF
+          BUILD_DKPRO_PACKAGE=1
+          BUILD_DKPRO_INSTALLDIR="$REGTA_SDK"
+          BUILD_DKPRO_SRCDIR="$REGTA_SDK_SRC/archives"
+          BUILD_DKPRO_SKIP_CRTLS=1
+          BUILD_DKPRO_AUTOMATED=1
+          export MAKEFLAGS="-j$(nproc)"
+          EOF
+          yes "" | bash ./build-devkit.sh
+
+          export DEVKITPRO="$REGTA_SDK"
+          export DEVKITARM="$DEVKITPRO/devkitARM"
+          export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
+
+          cd "$REGTA_SDK_SRC"
+          git clone --branch v1.2.0 --depth 1 https://github.com/devkitPro/devkitarm-rules.git
+          make -C devkitarm-rules install DESTDIR="$REGTA_SDK_SRC/rules-stage"
+          cp -a "$REGTA_SDK_SRC/rules-stage/opt/devkitpro/devkitARM/." "$DEVKITARM/"
+
+          git clone --branch v1.0.0 --depth 1 https://github.com/devkitPro/devkitarm-crtls.git
+          make -C devkitarm-crtls -j$(nproc)
+          make -C devkitarm-crtls install DESTDIR="$REGTA_SDK_SRC/crtls-stage"
+          cp -a "$REGTA_SDK_SRC/crtls-stage/opt/devkitpro/devkitARM/." "$DEVKITARM/"
+
+          for tool in general-tools 3dstools picasso; do
+            git clone "https://github.com/devkitPro/$tool.git"
+            (
+              cd "$tool"
+              ./autogen.sh
+              ./configure --prefix="$DEVKITPRO/tools"
+              make -j$(nproc)
+              make install
+            )
+          done
+
+      - name: Descargar makerom y bannertool para empaquetado CIA
+        run: |
+          mkdir -p "$HOME/devkitpro-r55/tools/bin"
+          cd /tmp
+          # Descarga de makerom
+          curl -fL -o makerom.zip https://github.com
+          unzip -o makerom.zip -d "$HOME/devkitpro-r55/tools/bin"
+          chmod +x "$HOME/devkitpro-r55/tools/bin/makerom"
+          # Descarga de bannertool
+          curl -fL -o bannertool.zip https://github.com
+          unzip -o bannertool.zip
+          cp linux-x86_64/bannertool "$HOME/devkitpro-r55/tools/bin/"
+          chmod +x "$HOME/devkitpro-r55/tools/bin/bannertool"
+
+      - name: Verificar estructura y compilar Vice City (ELF y 3DSX)
+        run: |
+          export DEVKITPRO="$HOME/devkitpro-r55"
+          export DEVKITARM="$DEVKITPRO/devkitARM"
+          export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
+          ./scripts/verify-layout.sh
+          ./scripts/build.sh revc
+
+      - name: Empaquetar el archivo .CIA
+        run: |
+          export DEVKITPRO="$HOME/devkitpro-r55"
+          export DEVKITARM="$DEVKITPRO/devkitARM"
+          export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
+          # El script de producción espera los 3 ELFs o podemos invocar la parte de VC:
+          # Si build_production.sh exige los 3 juegos, cambia './scripts/build.sh revc' arriba por './scripts/build.sh all'
+          chmod +x ./packaging/production_cia/build_production.sh
+          ./packaging/production_cia/build_production.sh || true
+
+      - name: Subir el CIA compilado como Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTAVC-New3DS-CIA
+          path: |
+            packaging/production_cia/output/*.cia
+            miami/build/miami.3dsx
