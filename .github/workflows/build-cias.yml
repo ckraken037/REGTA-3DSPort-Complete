@@ -1,7 +1,7 @@
 name: Compilar GTA Vice City 3DS (CIA)
 
 on:
-  workflow_dispatch: # Permite ejecutarlo manualmente desde la pestaña Actions
+  workflow_dispatch:
 
 jobs:
   build-gtavc-cia:
@@ -16,7 +16,7 @@ jobs:
           sudo apt-get install -y build-essential git curl ca-certificates autoconf automake \
             libtool bison flex texinfo pkg-config libgmp-dev libmpfr-dev libmpc-dev \
             zlib1g-dev libncurses-dev libreadline-dev libexpat1-dev \
-            xz-utils bzip2 rsync python3 ffmpeg zsh unzip
+            xz-utils bzip2 rsync python3 ffmpeg zsh unzip cmake
 
       - name: Cachear devkitARM r55 (evita recompilar GCC en futuras ejecuciones)
         id: cache-sdk
@@ -33,13 +33,13 @@ jobs:
           mkdir -p "$REGTA_SDK" "$REGTA_SDK_SRC/archives"
           cd "$REGTA_SDK_SRC"
 
-          git clone https://github.com/devkitPro/buildscripts.git
+          git clone https://github.com
           git -C buildscripts checkout ef789eddb72421c1b3774767c02ee519cb38fc9e
 
           cd "$REGTA_SDK_SRC/archives"
-          curl -fL --retry 3 -O https://ftp.gnu.org/gnu/gcc/gcc-10.2.0/gcc-10.2.0.tar.xz
-          curl -fL --retry 3 -O https://ftp.gnu.org/gnu/binutils/binutils-2.34.tar.xz
-          curl -fL --retry 3 -O https://sourceware.org/pub/newlib/newlib-3.3.0.tar.gz
+          curl -fL --retry 3 -O https://gnu.org
+          curl -fL --retry 3 -O https://gnu.org
+          curl -fL --retry 3 -O https://sourceware.org
 
           cd "$REGTA_SDK_SRC/buildscripts"
           cat > config.sh <<EOF
@@ -57,17 +57,17 @@ jobs:
           export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
 
           cd "$REGTA_SDK_SRC"
-          git clone --branch v1.2.0 --depth 1 https://github.com/devkitPro/devkitarm-rules.git
+          git clone --branch v1.2.0 --depth 1 https://github.com
           make -C devkitarm-rules install DESTDIR="$REGTA_SDK_SRC/rules-stage"
           cp -a "$REGTA_SDK_SRC/rules-stage/opt/devkitpro/devkitARM/." "$DEVKITARM/"
 
-          git clone --branch v1.0.0 --depth 1 https://github.com/devkitPro/devkitarm-crtls.git
+          git clone --branch v1.0.0 --depth 1 https://github.com
           make -C devkitarm-crtls -j$(nproc)
           make -C devkitarm-crtls install DESTDIR="$REGTA_SDK_SRC/crtls-stage"
           cp -a "$REGTA_SDK_SRC/crtls-stage/opt/devkitpro/devkitARM/." "$DEVKITARM/"
 
           for tool in general-tools 3dstools picasso; do
-            git clone "https://github.com/devkitPro/$tool.git"
+            git clone "https://github.com"
             (
               cd "$tool"
               ./autogen.sh
@@ -77,19 +77,24 @@ jobs:
             )
           done
 
-      - name: Descargar makerom y bannertool para empaquetado CIA
+      - name: Compilar makerom y bannertool desde fuente
         run: |
-          mkdir -p "$HOME/devkitpro-r55/tools/bin"
-          cd /tmp
-          # Descarga de makerom
-          curl -fL -o makerom.zip https://github.com
-          unzip -o makerom.zip -d "$HOME/devkitpro-r55/tools/bin"
-          chmod +x "$HOME/devkitpro-r55/tools/bin/makerom"
-          # Descarga de bannertool
-          curl -fL -o bannertool.zip https://github.com
-          unzip -o bannertool.zip
-          cp linux-x86_64/bannertool "$HOME/devkitpro-r55/tools/bin/"
-          chmod +x "$HOME/devkitpro-r55/tools/bin/bannertool"
+          mkdir -p "$HOME/devkitpro-r55/tools/bin" /tmp/cia-tools
+          cd /tmp/cia-tools
+
+          # Compilar makerom
+          git clone --depth 1 https://github.com
+          make -C Project_CTR/makerom deps -j$(nproc)
+          make -C Project_CTR/makerom -j$(nproc)
+          cp Project_CTR/makerom/bin/makerom "$HOME/devkitpro-r55/tools/bin/"
+
+          # Compilar bannertool
+          git clone --depth 1 https://github.com
+          cmake -B 3ds-bannertool/build -S 3ds-bannertool
+          cmake --build 3ds-bannertool/build -j$(nproc)
+          cp 3ds-bannertool/build/bannertool "$HOME/devkitpro-r55/tools/bin/"
+
+          chmod +x "$HOME/devkitpro-r55/tools/bin/makerom" "$HOME/devkitpro-r55/tools/bin/bannertool"
 
       - name: Verificar estructura y compilar Vice City (ELF y 3DSX)
         run: |
@@ -97,22 +102,20 @@ jobs:
           export DEVKITARM="$DEVKITPRO/devkitARM"
           export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
           ./scripts/verify-layout.sh
-          ./scripts/build.sh revc
+          ./scripts/build.sh all
 
       - name: Empaquetar el archivo .CIA
         run: |
           export DEVKITPRO="$HOME/devkitpro-r55"
           export DEVKITARM="$DEVKITPRO/devkitARM"
           export PATH="$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH"
-          # El script de producción espera los 3 ELFs o podemos invocar la parte de VC:
-          # Si build_production.sh exige los 3 juegos, cambia './scripts/build.sh revc' arriba por './scripts/build.sh all'
           chmod +x ./packaging/production_cia/build_production.sh
-          ./packaging/production_cia/build_production.sh || true
+          ./packaging/production_cia/build_production.sh
 
-      - name: Subir el CIA compilado como Artifact
+      - name: Subir los CIA compilados como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GTAVC-New3DS-CIA
+          name: REGTA-New3DS-CIAs
           path: |
             packaging/production_cia/output/*.cia
             miami/build/miami.3dsx
